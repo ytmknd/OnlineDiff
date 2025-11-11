@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>File Diff - ファイル比較ツール</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #111827;
+      --card: #1f2937;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --green: #10b981;
+      --red: #ef4444;
+      --yellow: #f59e0b;
+      --cyan: #06b6d4;
+      --blue: #3b82f6;
+      --border: #374151;
+    }
+    html, body { height: 100%; background: var(--bg); color: var(--text); margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Noto Sans JP", "Hiragino Kaku Gothic ProN", Meiryo, "Apple Color Emoji", "Segoe UI Emoji"; }
+    header { display:flex; gap:12px; align-items:center; padding:12px 16px; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top:0; z-index:10; }
+    header h1 { font-size:18px; margin:0; font-weight:600; }
+    .btn { background: var(--blue); color:white; border:none; padding:8px 16px; border-radius:12px; cursor:pointer; font-weight:600; font-size:14px; }
+    .btn:disabled { opacity:.5; cursor:not-allowed; }
+    .ghost { background: transparent; border:1px solid var(--border); color:var(--text); }
+    .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+    .small { font-size:12px; color: var(--muted); }
+    .pill { padding:2px 8px; border-radius:999px; font-size:12px; border:1px solid var(--border); background: #0b1020; }
+    main { overflow:auto; height: calc(100% - 60px); }
+    section { padding:16px; }
+    .card { background: var(--card); border:1px solid var(--border); border-radius:16px; padding:12px; }
+    .diffwrap { display:grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .pane { border:1px solid var(--border); border-radius:12px; background:#0b1020; height: calc(100vh - 200px); overflow:auto; padding:8px; position:relative; }
+    .pane.dropzone-pane { border:2px dashed var(--border); }
+    .pane.dragover { border-color: var(--green); background:#1a2f2a; }
+    .pane-overlay { position:absolute; top:0; left:0; right:0; bottom:0; display:flex; align-items:center; justify-content:center; background:rgba(15,23,42,0.95); border-radius:12px; pointer-events:none; opacity:0; transition: opacity 0.3s; }
+    .pane.dragover .pane-overlay { opacity:1; }
+    .pane-overlay-text { font-size:18px; font-weight:600; color:var(--green); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    .line { white-space: pre; line-height: 1.5; }
+    .add { background: rgba(16,185,129,.4); }
+    .del { background: rgba(239,68,68,.4); }
+    .chg { background: rgba(245,158,11,.5); }
+    .toolbar { display:flex; gap:8px; align-items:center; margin-top:8px; }
+    input[type="file"] { background:#0b1020; border:1px solid var(--border); color:var(--text); border-radius:10px; padding:8px 10px; font-size:14px; }
+    footer { padding: 12px 16px; border-top:1px solid var(--border); color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📄 File Diff - ファイル比較ツール</h1>
+    <div style="flex:1;"></div>
+    <button id="selectFile1" class="btn ghost">ファイル1を選択</button>
+    <button id="selectFile2" class="btn ghost">ファイル2を選択</button>
+    <button id="cmpFiles" class="btn">比較を実行</button>
+  </header>
+
+  <main>
+    <section class="card" style="margin:16px;">
+      <div class="row" style="justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <strong style="font-size:16px;">ファイル差分表示</strong>
+        <div class="small">ファイルを左右のエリアにドラッグ&ドロップしてください</div>
+      </div>
+      <div class="diffwrap">
+        <div class="pane dropzone-pane" id="leftPane">
+          <div class="pane-overlay">
+            <div class="pane-overlay-text">📁 ファイル1をドロップ</div>
+          </div>
+        </div>
+        <div class="pane dropzone-pane" id="rightPane">
+          <div class="pane-overlay">
+            <div class="pane-overlay-text">📁 ファイル2をドロップ</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    Shift-JIS / UTF-8 自動判定対応。テキストファイルの差分を行単位で比較・表示します。
+  </footer>
+  
+  <input id="file1" type="file" style="display:none;" />
+  <input id="file2" type="file" style="display:none;" />
+
+<script>
+const el = id => document.getElementById(id);
+
+// Minimal LCS-based line diff
+function diffLines(a, b) {
+  const A = a.split(/\r?\n/), B = b.split(/\r?\n/);
+  const n=A.length, m=B.length;
+  const dp = Array.from({length:n+1},()=>Array(m+1).fill(0));
+  for (let i=n-1;i>=0;i--) for (let j=m-1;j>=0;j--) dp[i][j] = A[i]===B[j] ? dp[i+1][j+1]+1 : Math.max(dp[i+1][j], dp[i][j+1]);
+  const res=[];
+  let i=0,j=0;
+  while(i<n && j<m){
+    if (A[i]===B[j]){ res.push(['same',A[i],B[j]]); i++; j++; }
+    else if (dp[i+1][j] >= dp[i][j+1]){ res.push(['del',A[i],null]); i++; }
+    else { res.push(['add',null,B[j]]); j++; }
+  }
+  while(i<n) { res.push(['del',A[i],null]); i++; }
+  while(j<m) { res.push(['add',null,B[j]]); j++; }
+  return res;
+}
+
+function syncPaneScroll(leftPane, rightPane) {
+  leftPane.onscroll = null;
+  rightPane.onscroll = null;
+  
+  let isLeftScrolling = false;
+  let isRightScrolling = false;
+  
+  leftPane.addEventListener('scroll', () => {
+    if (isRightScrolling) return;
+    isLeftScrolling = true;
+    rightPane.scrollTop = leftPane.scrollTop;
+    requestAnimationFrame(() => { isLeftScrolling = false; });
+  });
+  
+  rightPane.addEventListener('scroll', () => {
+    if (isLeftScrolling) return;
+    isRightScrolling = true;
+    leftPane.scrollTop = rightPane.scrollTop;
+    requestAnimationFrame(() => { isRightScrolling = false; });
+  });
+}
+
+async function detectEncodingForFile(file) {
+  const buffer = await file.slice(0, 1024).arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) {
+    return 'utf-8';
+  }
+  for (let i = 0; i < Math.min(bytes.length - 1, 512); i++) {
+    const b1 = bytes[i];
+    const b2 = bytes[i + 1];
+    if ((b1 >= 0x81 && b1 <= 0x9F) || (b1 >= 0xE0 && b1 <= 0xFC)) {
+      if ((b2 >= 0x40 && b2 <= 0x7E) || (b2 >= 0x80 && b2 <= 0xFC)) {
+        return 'shift-jis';
+      }
+    }
+  }
+  return 'utf-8';
+}
+
+async function readFileAsText(file) {
+  const encoding = await detectEncodingForFile(file);
+  if (encoding === 'shift-jis') {
+    const buffer = await file.arrayBuffer();
+    const decoder = new TextDecoder('shift-jis');
+    return decoder.decode(buffer);
+  } else {
+    return await file.text();
+  }
+}
+
+async function compareFiles(f1, f2){
+  const leftPane = el('leftPane');
+  const rightPane = el('rightPane');
+  leftPane.textContent = rightPane.textContent = '';
+  
+  if (!f1 || !f2) {
+    alert('2つのファイルを選択してください');
+    return;
+  }
+  
+  const [t1, t2] = await Promise.all([readFileAsText(f1), readFileAsText(f2)]);
+  const rows = diffLines(t1, t2);
+  
+  let lno=1, rno=1;
+  for (const [k,l,r] of rows){
+    const ldiv=document.createElement('div');
+    const rdiv=document.createElement('div');
+    ldiv.className='line mono ' + (k==='add'?'':(k==='del'?'del':(k==='same'?'':'chg')));
+    rdiv.className='line mono ' + (k==='add'?'add':(k==='del'?'':(k==='same'?'':'chg')));
+    ldiv.textContent = (l!==null? String(lno++).padStart(5,' ')+' │ '+l : ' '.repeat(5)+' │ ');
+    rdiv.textContent = (r!==null? String(rno++).padStart(5,' ')+' │ '+r : ' '.repeat(5)+' │ ');
+    leftPane.appendChild(ldiv); rightPane.appendChild(rdiv);
+  }
+  
+  syncPaneScroll(leftPane, rightPane);
+}
+
+function setupPaneDropzone(paneId, fileInputId) {
+  const pane = el(paneId);
+  const fileInput = el(fileInputId);
+  
+  // Drag and drop events for pane
+  pane.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.classList.add('dragover');
+  });
+  
+  pane.addEventListener('dragleave', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.classList.remove('dragover');
+  });
+  
+  pane.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    pane.classList.remove('dragover');
+    
+    const files = e.dataTransfer.files;
+    if (files.length > 0) {
+      const file = files[0];
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(file);
+      fileInput.files = dataTransfer.files;
+      
+      // Auto-compare if both files are ready
+      setTimeout(() => {
+        const f1 = el('file1').files[0];
+        const f2 = el('file2').files[0];
+        if (f1 && f2) {
+          compareFiles(f1, f2);
+        }
+      }, 100);
+    }
+  });
+}
+
+// UI wiring
+setupPaneDropzone('leftPane', 'file1');
+setupPaneDropzone('rightPane', 'file2');
+
+el('selectFile1').onclick = () => {
+  el('file1').click();
+};
+
+el('selectFile2').onclick = () => {
+  el('file2').click();
+};
+
+el('file1').addEventListener('change', () => {
+  const f1 = el('file1').files[0];
+  const f2 = el('file2').files[0];
+  if (f1 && f2) {
+    compareFiles(f1, f2);
+  }
+});
+
+el('file2').addEventListener('change', () => {
+  const f1 = el('file1').files[0];
+  const f2 = el('file2').files[0];
+  if (f1 && f2) {
+    compareFiles(f1, f2);
+  }
+});
+
+el('cmpFiles').onclick = () => {
+  const f1 = el('file1').files[0];
+  const f2 = el('file2').files[0];
+  compareFiles(f1, f2);
+};
+</script>
+</body>
+</html>
